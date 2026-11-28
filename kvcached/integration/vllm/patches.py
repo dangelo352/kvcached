@@ -437,6 +437,13 @@ VLLM_V10_RANGE = ">0.9.2"  # vLLM 0.10.x+ versions, need to cover 0.10.0rc1
 VLLM_ALL_RANGE = ">=0.17.0,<0.31.0.dev0"
 VLLM_MRV2_RANGE = ">=0.29.0,<0.31.0"  # MRV2/native-cache adapter compatibility window
 
+# Isolated port qualification only. Do not advertise untested intervening
+# releases or enable this route in an ordinary installation.
+EXPERIMENTAL_VLLM_033 = os.getenv("KVCACHED_EXPERIMENTAL_VLLM_033") == "1"
+if EXPERIMENTAL_VLLM_033:
+    VLLM_ALL_RANGE = "==0.33.0"
+    VLLM_MRV2_RANGE = "==0.33.0"
+
 
 def _uses_packed_attention_kv() -> bool:
     """Whether vLLM's Triton/CUDA backends use the 0.26+ packed attention API."""
@@ -708,7 +715,7 @@ class ElasticBlockPoolPatch(VersionAwarePatch, BasePatch):
 
         native_kv_events = bool(
             self.detected_version
-            and VersionRange(">=0.30.0,<0.31.0").contains(self.detected_version)
+            and VersionRange("==0.33.0" if EXPERIMENTAL_VLLM_033 else ">=0.30.0,<0.31.0").contains(self.detected_version)
         )
 
         class ElasticBlockPool(BlockPool):  # type: ignore
@@ -1255,7 +1262,7 @@ class ElasticBlockPoolPatch(VersionAwarePatch, BasePatch):
                 return []
 
         elastic_block_pool_cls: type = ElasticBlockPool
-        if self.detected_version and VersionRange(">=0.26.0,<0.31.0").contains(self.detected_version):
+        if self.detected_version and VersionRange("==0.33.0" if EXPERIMENTAL_VLLM_033 else ">=0.26.0,<0.31.0").contains(self.detected_version):
             from kvcached.integration.vllm.native_block_pool import NativeBlockPoolMixin
 
             elastic_block_pool_cls = type("ElasticBlockPool", (NativeBlockPoolMixin, ElasticBlockPool), {})
@@ -3069,9 +3076,20 @@ class GPUWorkerPatch(VersionAwarePatch, BasePatch):
 
             logger = self.logger
 
-            def _patched_request_memory(init_snapshot: Any, cache_config: Any) -> int:
+            def _patched_request_memory(init_snapshot: Any, cache_config: Any,
+                                        *args: Any, **kwargs: Any) -> int:
                 if not enable_kvcached():
-                    return int(original_request_memory(init_snapshot, cache_config))
+                    return int(original_request_memory(init_snapshot, cache_config,
+                                                       *args, **kwargs))
+
+                if len(args) > 1 or set(kwargs) - {"external_weight_memory"}:
+                    raise TypeError("Unsupported request_memory arguments")
+                if args and "external_weight_memory" in kwargs:
+                    raise TypeError("external_weight_memory supplied twice")
+                external_weights = args[0] if args else kwargs.get("external_weight_memory", 0)
+                if external_weights != 0:
+                    raise KVCachedConfigError(
+                        "kvcached does not qualify externally owned model weights")
 
                 requested_memory = _get_virtual_kv_capacity_bytes(
                     init_snapshot, cache_config
@@ -3420,7 +3438,7 @@ class MambaPartialTailPatch(VersionAwarePatch, BasePatch):
     def apply(self, target_module: types.ModuleType) -> bool:
         if not self.initialize_version_info():
             return False
-        if not VersionRange(">=0.28.0,<0.31.0").contains(self.detected_version or "0"):
+        if not VersionRange("==0.33.0" if EXPERIMENTAL_VLLM_033 else ">=0.28.0,<0.31.0").contains(self.detected_version or "0"):
             return False
         manager = self._get_target_class(target_module)
         original = getattr(manager, "_cache_partial_tail_block", None)
@@ -3766,7 +3784,7 @@ class KVCacheManagerAllocateSlotsPatch(VersionAwarePatch, BasePatch):
         logger = self.logger
 
         repair_native_retry = self.detected_version is not None and VersionRange(
-            ">=0.28.0,<0.31.0").contains(self.detected_version)
+            "==0.33.0" if EXPERIMENTAL_VLLM_033 else ">=0.28.0,<0.31.0").contains(self.detected_version)
 
         def _patched_allocate_slots(self, *args: Any, **kwargs: Any) -> Any:
             if not enable_kvcached():

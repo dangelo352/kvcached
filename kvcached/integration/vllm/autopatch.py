@@ -19,6 +19,7 @@ from kvcached.integration.vllm.model_runner_v2_028 import (
 from kvcached.integration.vllm.nixl_compat import NixlConnectorPatch
 from kvcached.integration.vllm.patches import (
     VLLM_ALL_RANGE,
+    EXPERIMENTAL_VLLM_033,
     VLLM_MRV2_RANGE,
     VLLM_V8_RANGE,
     VLLM_V9_PLUS_RANGE,
@@ -75,7 +76,7 @@ def _patch_vllm(_vllm: types.ModuleType) -> None:
             (KVCacheManagerPatch(), VLLM_V8_RANGE),
             (KVCacheManagerAllocateSlotsPatch(), VLLM_ALL_RANGE),
             (SchedulerDemandPatch(), VLLM_V9_PLUS_RANGE),
-            (MambaPartialTailPatch(), ">=0.28.0,<0.31.0"),
+            (MambaPartialTailPatch(), "==0.33.0" if EXPERIMENTAL_VLLM_033 else ">=0.28.0,<0.31.0"),
             (TritonAttentionPatch(), ">=0.9.0,<0.29.0"),
         ]
     )

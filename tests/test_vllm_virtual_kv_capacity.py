@@ -139,6 +139,10 @@ def test_request_memory_uses_virtual_budget_and_warns(monkeypatch, patches):
     snapshot = types.SimpleNamespace(total_memory=1000, free_memory=100)
     config = _worker_config(utilization=0.9)
     assert getattr(module, "request_memory")(snapshot, config) == 900
+    assert getattr(module, "request_memory")(snapshot, config, 0) == 900
+    assert getattr(module, "request_memory")(snapshot, config, external_weight_memory=0) == 900
+    with pytest.raises(patches.KVCachedConfigError, match="externally owned"):
+        getattr(module, "request_memory")(snapshot, config, 512)
     assert "whole-device startup memory guard" in warning.call_args.args[0]
     original_request_memory.assert_not_called()
 
@@ -162,6 +166,9 @@ def test_request_memory_keeps_original_behavior_when_disabled(monkeypatch, patch
     config = _worker_config(utilization=0.9)
     assert getattr(module, "request_memory")(snapshot, config) == 123
     original_request_memory.assert_called_once_with(snapshot, config)
+    original_request_memory.reset_mock()
+    assert getattr(module, "request_memory")(snapshot, config, 77) == 123
+    original_request_memory.assert_called_once_with(snapshot, config, 77)
 
 
 def test_init_device_does_not_hide_unrelated_value_error(monkeypatch, patches):

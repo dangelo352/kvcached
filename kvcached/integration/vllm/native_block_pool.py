@@ -24,17 +24,25 @@ class NativeBlockPoolMixin:
     _evict_blocks_from_pool: Callable[[int], int]
     _remove_evictable: Callable[[int], Any]
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, num_hash_lookahead_tokens: int = 0,
+                 **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         from vllm.v1.core.block_pool import BlockHashToBlockMap, BlockPool
 
         self._native_block_pool = BlockPool
         self.blocks = self.kv_block_pool
+        # The elastic constructor bypasses BlockPool.__init__. Native 0.33
+        # event helpers read this even for zero lookahead, and deferred frees
+        # may contain blocks owned by several pools.
+        self.num_hash_lookahead_tokens = num_hash_lookahead_tokens
+        for block in self.blocks:
+            if hasattr(block, "pool"):
+                block.pool = self
         self.enable_caching = self.enable_prefix_cache
         self.cached_block_hash_to_block = BlockHashToBlockMap()
         self.cached_block_hashes_by_block: dict[int, set[Any]] = {}
         self.metrics_collector = None
-        # vLLM 0.30 native methods read these; kvcached never pins blocks.
+        # Native metadata methods read these; unpin/reuse remains unsupported.
         self._reuse_watchers: dict[int, Any] = {}
         if self.enable_kv_cache_events:
             from vllm.distributed.kv_events import MEDIUM_GPU
@@ -111,6 +119,24 @@ class NativeBlockPoolMixin:
                 self._remove_evictable(block.block_id)
 
     def free_blocks(self, ordered_blocks: Iterable[Any], prepend: bool = False) -> None:
+        local_blocks = []
+        other_pools: dict[Any, list[Any]] = {}
+        for block in ordered_blocks:
+            if block.is_null:
+                continue
+            owner = getattr(block, "pool", None)
+            if owner is not None and owner is not self:
+                other_pools.setdefault(owner, []).append(block)
+            else:
+                local_blocks.append(block)
+        self._free_local_blocks(local_blocks, prepend=prepend)
+        # Match native mixed-pool routing. Do not forward ``prepend``: the
+        # installed native BlockPool accepts only the block iterable.
+        for owner, blocks in other_pools.items():
+            owner.free_blocks(blocks)
+
+    def _free_local_blocks(self, ordered_blocks: Iterable[Any],
+                           prepend: bool = False) -> None:
         if self.enable_prefix_cache:
             # Retains the existing LRU/page-aware policy, including cache caps.
             return super().free_blocks(ordered_blocks, prepend=prepend)  # type: ignore[misc]

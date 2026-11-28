@@ -25,6 +25,7 @@ blocks.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Iterator
 
 from kvcached.integration.version_utils import VersionRange
@@ -33,7 +34,8 @@ from kvcached.utils import KVCachedConfigError, get_kvcached_logger
 logger = get_kvcached_logger()
 
 OFFLOADING_CONNECTOR = "OffloadingConnector"
-SUPPORTED_RANGE = ">=0.29.0,<0.31.0"
+SUPPORTED_RANGE = ("==0.33.0" if os.getenv("KVCACHED_EXPERIMENTAL_VLLM_033") == "1"
+                   else ">=0.29.0,<0.31.0")
 
 
 def _connector_names(kv_transfer_config: Any) -> list[str]:

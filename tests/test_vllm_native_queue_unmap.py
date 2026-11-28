@@ -94,11 +94,13 @@ def exercise_native_queue(native_step, deferred_sampling, worker_failure):
     engine.batch_queue_size = 2
     engine.is_ec_consumer = True
     engine.is_pooling_model = False
+    engine.is_mm_encoder_only = False
     engine.check_for_draft_tokens = False
     engine._should_throttle_prefills = lambda: False
     engine.log_error_detail = lambda *_: nullcontext()
     engine.capture_iteration_details = lambda *_: nullcontext()
     engine._attach_iteration_details = lambda *_: None
+    engine._attach_weight_version = lambda *_: None
     engine._process_aborts_queue = lambda: None
 
     assert engine.step_with_batch_queue() == ({}, True)
