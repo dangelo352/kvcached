@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <vector>
@@ -61,9 +63,17 @@ static inline generic_ptr_t alloc_virtual_mem(const torch::stable::Device &dev,
   // is_cuda() returns true for both NVIDIA (CUDA) and AMD (HIP/ROCm) devices,
   // because PyTorch's ROCm build masquerades HIP devices as CUDA.
   if (dev.is_cuda()) {
+    // Some CUDA/WSL drivers spin in cuMemAddressReserve for a nonzero
+    // advisory address. Opt in to driver-selected VA placement; virtual
+    // addresses remain stable for each tensor's entire lifetime.
+    const char *disable_hint = std::getenv("KVCACHED_DISABLE_VA_HINT");
+    const bool driver_placement = disable_hint &&
+        (std::strcmp(disable_hint, "1") == 0 ||
+         std::strcmp(disable_hint, "true") == 0);
     CHECK_GPU(gpu_vmm::address_reserve(
         reinterpret_cast<void **>(&vaddr), size, alignment_2mb,
-        reinterpret_cast<void *>(kStartAddr + offset)));
+        driver_placement ? nullptr
+                         : reinterpret_cast<void *>(kStartAddr + offset)));
   } else {
     vaddr = mmap(reinterpret_cast<void *>(kStartAddr + offset), size,
                  PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
